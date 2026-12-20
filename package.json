@@ -1,0 +1,11 @@
+{
+  "name": "warhammer-community-discord",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.18" },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env bot.js",
+    "preview": "node bot.js --preview",
+    "test": "node --test"
+  }
+}

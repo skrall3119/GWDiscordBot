@@ -1,0 +1,13 @@
+[Unit]
+Description=Warhammer Community Discord news bot
+
+[Service]
+WorkingDirectory=%h/gw-discord-bot
+ExecStart=/usr/bin/node --env-file=.env bot.js
+Restart=on-failure
+RestartSec=30
+UMask=0077
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target
