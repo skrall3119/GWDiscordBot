@@ -1,6 +1,6 @@
 # Warhammer Community Discord bot
 
-Checks [All News and Features](https://www.warhammer-community.com/en-gb/all-news-and-features/) every five minutes. Each new English article gets one Discord message with a bold title and a link. The bot uses Discord's REST API and doesn't read chat messages.
+Checks the [homepage](https://www.warhammer-community.com/en-gb/) Latest News and Latest Features sections alongside [All News and Features](https://www.warhammer-community.com/en-gb/all-news-and-features/) every five minutes. Each new English article gets one Discord message with a bold title and a link. The bot uses Discord's REST API and doesn't read chat messages.
 
 ## Setup
 
@@ -17,6 +17,6 @@ The first successful check records the current articles silently. Subsequent che
 
 Keep one process running per channel and preserve `state-<channel ID>.json` across restarts. It stores article IDs and queued posts. Failed sends retry on subsequent successful checks. Discord rate limits are handled separately. A crash just after a send can still result in a duplicate.
 
-The bot checks the first page only (currently 16 articles). Long outages can miss articles that leave that page. Site caching can delay announcements. If the site changes its page format, check the logged error and run the preview again. Set `POLL_MINUTES` to a whole number from 1 to 1440 to change the interval.
+The bot merges the homepage sections and first archive page by ID and sorts by publication day. Articles from before the initial UTC date are skipped. Upgrading from the archive-only version records the combined list silently once. Long outages can miss articles that leave both pages. Site caching can delay announcements. If the site changes its page format, check the logged error and run the preview again. Set `POLL_MINUTES` to a whole number from 1 to 1440 to change the interval.
 
 Run `node --test` for offline tests.

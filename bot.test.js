@@ -1,17 +1,36 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { articles, update, post } from './bot.js';
+import { articles, update, post, latest } from './bot.js';
 
-const row = id => ({ id, title: 'Article ' + id, url: 'https://www.warhammer-community.com/en-gb/articles/' + id + '/news/' });
+const row = id => ({ id, date: '2099-12-20', title: 'Article ' + id, url: 'https://www.warhammer-community.com/en-gb/articles/' + id + '/news/' });
 
 test('reads split page data and ignores navigation links', () => {
   const data = JSON.stringify({ news: { news: [
-    { uuid: 'abc', title: 'Article abc', uri: '/articles/abc/news', site: 'en-gb' },
+    { uuid: 'abc', date_universal: '2099-12-20', title: 'Article abc', uri: '/articles/abc/news', site: 'en-gb' },
   ], paginate: {} } });
   const html = [data.slice(0, 30), data.slice(30)].map(chunk =>
     '<script>self.__next_f.push(' + JSON.stringify([1, chunk]) + ')</script>').join('');
   assert.deepEqual(articles('<a href="/articles/other/nav/">Link</a>' + html), [row('abc')]);
   assert.throws(() => articles('missing data'), /missing/);
+});
+
+test('homepage news and features outrank stale archive and exclude videos', async () => {
+  const sections = ['Latest News', 'Latest Features', 'Latest on Warhammer TV'].map((heading, i) => ({
+    heading, news: { news: [{ uuid: String(i), title: heading, date_universal: '2026-12-20',
+      uri: i === 2 ? '/videos/2/video' : '/articles/' + i + '/news', site: 'en-gb' }], paginate: {} },
+  }));
+  const html = '<script>self.__next_f.push(' + JSON.stringify([1, JSON.stringify(sections)]) + ')</script>';
+  const home = articles(html, true);
+  const result = await latest(async url => url.endsWith('/en-gb/') ? home : [{ ...row('old'), date: '2026-12-17' }, home[0]]);
+  assert.deepEqual(result.map(r => r.id), ['0', '1', 'old']);
+});
+
+test('migration skips the backlog and ignores older articles when the cache refreshes', async () => {
+  let disk;
+  const save = state => { disk = structuredClone(state); };
+  await update({ seen: ['a'], pending: [] }, [row('b')], save, assert.fail);
+  assert.deepEqual(disk.seen, ['a', 'b']);
+  await update(disk, [{ ...row('c'), date: '2000-01-01' }], save, assert.fail);
 });
 
 test('baselines silently, orders by publication, deduplicates and resumes failed delivery', async () => {

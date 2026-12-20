@@ -3,30 +3,48 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 const source = 'https://www.warhammer-community.com/en-gb/all-news-and-features/';
 
-export function articles(html) {
+export function articles(html, homepage = false) {
   // The page streams its data across multiple Next.js script tags.
   const chunks = [];
   for (const match of html.matchAll(/self\.__next_f\.push\((.*?)\)<\/script>/gs)) {
     const [type, value] = JSON.parse(match[1]);
     if (type === 1) chunks.push(value);
   }
-  const list = chunks.join('').match(/"news":\{"news":(\[.*?\]),"paginate":/s);
-  if (!list) throw new Error('Warhammer news list missing. Check the site format.');
-  const rows = JSON.parse(list[1]);
+  const pattern = homepage
+    ? /"heading":"Latest (?:News|Features)"[^{}]*"news":\{"news":(\[.*?\]),"paginate":/gs
+    : /"news":\{"news":(\[.*?\]),"paginate":/gs;
+  const lists = [...chunks.join('').matchAll(pattern)];
+  if (!lists.length) throw new Error('Warhammer news list missing. Check the site format.');
+  const rows = lists.flatMap(list => JSON.parse(list[1]));
   if (!rows.length) throw new Error('Warhammer news list empty.');
-  return rows.map(({ uuid, title, uri, site }) => {
+  return rows.map(({ uuid, title, uri, site, date_universal: date }) => {
     if (site !== 'en-gb' || !/^\/articles\/[a-z0-9]+\/[a-z0-9-]+\/?$/i.test(uri)
+        || !/^\d{4}-\d{2}-\d{2}$/.test(date)
         || uri.split('/')[2] !== uuid || typeof title !== 'string' || !title.trim()) {
       throw new Error('Unexpected Warhammer article format.');
     }
-    return { id: uuid, title, url: new URL('/en-gb' + uri.replace(/\/?$/, '/'), source).href };
+    return { id: uuid, title, date, url: new URL('/en-gb' + uri.replace(/\/?$/, '/'), source).href };
   });
 }
 
-async function latest() {
-  const response = await fetch(source, { signal: AbortSignal.timeout(30000) });
+async function readPage(url) {
+  const response = await fetch(url, { signal: AbortSignal.timeout(30000) });
   if (!response.ok) throw new Error('Warhammer returned HTTP ' + response.status);
-  return articles(await response.text());
+  return articles(await response.text(), url !== source);
+}
+
+export async function latest(load = readPage) {
+  const pages = await Promise.allSettled([load(source), load(new URL('../', source).href)]);
+  const unique = new Map();
+  for (const page of pages) {
+    if (page.status === 'rejected') {
+      console.warn('Warhammer source failed:', page.reason.message);
+      continue;
+    }
+    for (const row of page.value) unique.set(row.id, row);
+  }
+  if (!unique.size) throw new Error('No articles available.');
+  return [...unique.values()].sort((a, b) => b.date.localeCompare(a.date));
 }
 
 export async function post(token, channel, article, request = fetch) {
@@ -57,14 +75,15 @@ export async function post(token, channel, article, request = fetch) {
 }
 
 export async function update(state, rows, save, send) {
-  if (!state) {
-    await save({ seen: rows.map(row => row.id), pending: [] });
+  if (!state?.since) {
+    const seen = new Set([...(state?.seen ?? []), ...rows.map(row => row.id)]);
+    await save({ seen: [...seen], pending: state?.pending ?? [], since: new Date().toISOString().slice(0, 10) });
     console.log('Initialized with %d existing articles. No messages sent.', rows.length);
     return;
   }
   const known = new Set(state.seen);
   for (const row of rows.slice().reverse()) {
-    if (known.has(row.id)) continue;
+    if (known.has(row.id) || row.date < state.since) continue;
     known.add(row.id);
     state.pending.push(row);
   }
