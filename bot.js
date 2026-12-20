@@ -17,13 +17,21 @@ export function articles(html, homepage = false) {
   if (!lists.length) throw new Error('Warhammer news list missing. Check the site format.');
   const rows = lists.flatMap(list => JSON.parse(list[1]));
   if (!rows.length) throw new Error('Warhammer news list empty.');
-  return rows.map(({ uuid, title, uri, site, date_universal: date }) => {
+  return rows.map(({ uuid, title, uri, site, date_universal: date, excerpt, image }) => {
     if (site !== 'en-gb' || !/^\/articles\/[a-z0-9]+\/[a-z0-9-]+\/?$/i.test(uri)
         || !/^\d{4}-\d{2}-\d{2}$/.test(date)
         || uri.split('/')[2] !== uuid || typeof title !== 'string' || !title.trim()) {
       throw new Error('Unexpected Warhammer article format.');
     }
-    return { id: uuid, title, date, url: new URL('/en-gb' + uri.replace(/\/?$/, '/'), source).href };
+    const article = { id: uuid, title, date, url: new URL('/en-gb' + uri.replace(/\/?$/, '/'), source).href };
+    const summary = typeof excerpt === 'string' && excerpt.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+    if (summary) article.description = summary.length > 300 ? summary.slice(0, 299).trimEnd() + '…' : summary;
+    const assets = 'https://assets.warhammer-community.com/';
+    if (typeof image?.path === 'string' && image.path.trim() && URL.canParse(image.path, assets)) {
+      const url = new URL(image.path, assets);
+      if (url.href.startsWith(assets)) article.image = url.href;
+    }
+    return article;
   });
 }
 
@@ -47,7 +55,8 @@ export async function latest(load = readPage) {
   return [...unique.values()].sort((a, b) => b.date.localeCompare(a.date));
 }
 
-export async function post(token, channel, article, request = fetch) {
+export async function post(token, channel, article, request = fetch, role = process.env.DISCORD_NEWS_ROLE_ID) {
+  if (role && !/^\d{17,20}$/.test(role)) throw new Error('Invalid DISCORD_NEWS_ROLE_ID');
   const endpoint = 'https://discord.com/api/v10/channels/' + channel + '/messages';
   for (;;) {
     const response = await request(endpoint, {
@@ -56,8 +65,16 @@ export async function post(token, channel, article, request = fetch) {
       headers: { Authorization: 'Bot ' + token, 'Content-Type': 'application/json' },
       signal: AbortSignal.timeout(20000),
       body: JSON.stringify({
-        content: '**' + article.title.slice(0, 500) + '**\n' + article.url,
-        allowed_mentions: { parse: [] },
+        content: role ? '<@&' + role + '>' : undefined,
+        allowed_mentions: { parse: [], roles: role ? [role] : [] },
+        embeds: [{
+          author: { name: 'Warhammer Community' },
+          title: article.title.slice(0, 256),
+          url: article.url,
+          description: article.description,
+          image: article.image ? { url: article.image } : undefined,
+          color: 0xB88A38,
+        }],
         nonce: article.id,
         enforce_nonce: true,
       }),
